@@ -1,0 +1,10 @@
+node_modules
+.next
+.DS_Store
+.env.local
+.env*.local
+dist
+coverage
+*.log
+.pnpm-store
+work/
