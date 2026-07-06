@@ -64,6 +64,11 @@ export function formatSpeed(metersPerSecond: number | null | undefined) {
   return `${milesPerHour.toFixed(1)} mph`;
 }
 
+export function formatAccuracy(meters: number | null | undefined) {
+  if (typeof meters !== "number") return "--";
+  return `±${Math.round(meters)} m`;
+}
+
 function toRadians(value: number) {
   return (value * Math.PI) / 180;
 }

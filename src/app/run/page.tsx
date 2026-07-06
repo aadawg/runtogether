@@ -4,9 +4,17 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Metric } from "@/components/Metric";
 import { SimpleMap } from "@/components/SimpleMap";
-import { formatDistance, formatElapsed, formatPace, formatSpeed, totalDistanceMeters } from "@/lib/geo";
+import {
+  formatAccuracy,
+  formatDistance,
+  formatElapsed,
+  formatPace,
+  formatSpeed,
+  metersBetween,
+  totalDistanceMeters,
+} from "@/lib/geo";
 import { hasSupabaseConfig, supabase } from "@/lib/supabase";
-import type { Cheer, RoutePoint, Run } from "@/lib/types";
+import type { Cheer, RoutePoint, Run, Supporter } from "@/lib/types";
 
 const storageKey = "runtogether.currentRun";
 
@@ -25,6 +33,7 @@ export default function RunnerPage() {
   const [run, setRun] = useState<Run | null>(null);
   const [points, setPoints] = useState<RoutePoint[]>([]);
   const [cheers, setCheers] = useState<Cheer[]>([]);
+  const [supporters, setSupporters] = useState<Supporter[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [status, setStatus] = useState("Ready when you are.");
@@ -35,6 +44,7 @@ export default function RunnerPage() {
   const watchIdRef = useRef<number | null>(null);
   const speechEnabledRef = useRef(speechEnabled);
   const wakeLockRef = useRef<WakeLockSentinelLike | null>(null);
+  const lastAcceptedPointRef = useRef<RoutePoint | null>(null);
 
   const distanceMeters = useMemo(() => totalDistanceMeters(points), [points]);
   const latestPoint = points[points.length - 1];
@@ -116,7 +126,11 @@ export default function RunnerPage() {
       .select("*")
       .eq("run_id", run.id)
       .order("recorded_at", { ascending: true })
-      .then(({ data }) => setPoints((data ?? []) as RoutePoint[]));
+      .then(({ data }) => {
+        const loadedPoints = (data ?? []) as RoutePoint[];
+        setPoints(loadedPoints);
+        lastAcceptedPointRef.current = loadedPoints[loadedPoints.length - 1] ?? null;
+      });
 
     client
       .from("cheers")
@@ -125,6 +139,13 @@ export default function RunnerPage() {
       .order("created_at", { ascending: false })
       .limit(30)
       .then(({ data }) => setCheers((data ?? []) as Cheer[]));
+
+    client
+      .from("supporters")
+      .select("*")
+      .eq("run_id", run.id)
+      .order("last_seen", { ascending: false })
+      .then(({ data }) => setSupporters(activeSupporters((data ?? []) as Supporter[])));
 
     const cheersChannel = client
       .channel(`runner-cheers-${run.id}`)
@@ -136,14 +157,32 @@ export default function RunnerPage() {
           setCheers((current) => [cheer, ...current]);
           if (speechEnabledRef.current && "speechSynthesis" in window) {
             window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(new SpeechSynthesisUtterance(cheer.message));
+            window.speechSynthesis.speak(
+              new SpeechSynthesisUtterance(`${cheer.sender_name ?? "Supporter"} says ${cheer.message}`),
+            );
           }
+        },
+      )
+      .subscribe();
+
+    const supportersChannel = client
+      .channel(`runner-supporters-${run.id}`)
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "supporters", filter: `run_id=eq.${run.id}` },
+        (payload) => {
+          const supporter = payload.new as Supporter;
+          setSupporters((current) => {
+            const next = current.filter((item) => item.id !== supporter.id);
+            return activeSupporters([supporter, ...next]);
+          });
         },
       )
       .subscribe();
 
     return () => {
       client.removeChannel(cheersChannel);
+      client.removeChannel(supportersChannel);
     };
   }, [run]);
 
@@ -241,12 +280,20 @@ export default function RunnerPage() {
 
       watchIdRef.current = navigator.geolocation.watchPosition(
         async (position) => {
+          const gpsDecision = shouldAcceptPosition(position, lastAcceptedPointRef.current);
+          if (!gpsDecision.accept) {
+            setStatus(gpsDecision.reason);
+            return;
+          }
+
           const point = {
             run_id: activeRun.id,
             latitude: position.coords.latitude,
             longitude: position.coords.longitude,
             recorded_at: new Date(position.timestamp).toISOString(),
             speed_mps: position.coords.speed,
+            accuracy_meters: position.coords.accuracy,
+            heading_degrees: position.coords.heading,
           };
 
           const { data: inserted, error: insertError } = await client
@@ -260,7 +307,10 @@ export default function RunnerPage() {
             return;
           }
 
-          setPoints((current) => [...current, inserted as RoutePoint]);
+          const routePoint = inserted as RoutePoint;
+          lastAcceptedPointRef.current = routePoint;
+          setPoints((current) => [...current, routePoint]);
+          setStatus("Tracking live with trusted GPS.");
         },
         (geoError) => {
           setError(geoError.message);
@@ -354,6 +404,7 @@ export default function RunnerPage() {
           <Metric label="Distance" value={formatDistance(distanceMeters)} />
           <Metric label="Pace" value={formatPace(distanceMeters, elapsed)} />
           <Metric label="Speed" value={formatSpeed(latestPoint?.speed_mps)} />
+          <Metric label="GPS" value={formatAccuracy(latestPoint?.accuracy_meters)} />
         </div>
 
         <div className="panel">
@@ -383,8 +434,31 @@ export default function RunnerPage() {
               {new Date(latestPoint.recorded_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
               {" · "}
               {formatSpeed(latestPoint.speed_mps)}
+              {" · "}
+              {formatAccuracy(latestPoint.accuracy_meters)}
             </p>
           ) : null}
+        </div>
+
+        <div className="panel">
+          <div className="section-heading">
+            <div>
+              <h2>Support crew</h2>
+              <p>People who opened your live link recently.</p>
+            </div>
+            <strong className="crew-count">{supporters.length}</strong>
+          </div>
+          <div className="supporter-list">
+            {supporters.length ? (
+              supporters.map((supporter) => (
+                <span key={supporter.id} className="supporter-chip">
+                  {supporter.display_name}
+                </span>
+              ))
+            ) : (
+              <p className="empty">No supporters connected yet.</p>
+            )}
+          </div>
         </div>
 
         <div className="panel">
@@ -407,7 +481,10 @@ export default function RunnerPage() {
               cheers.map((cheer) => (
                 <article key={cheer.id} className="cheer">
                   <p>{cheer.message}</p>
-                  <time>{new Date(cheer.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time>
+                  <time>
+                    {cheer.sender_name ?? "Supporter"} ·{" "}
+                    {new Date(cheer.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+                  </time>
                 </article>
               ))
             ) : (
@@ -425,4 +502,42 @@ function makeShareCode() {
   const values = new Uint8Array(7);
   crypto.getRandomValues(values);
   return Array.from(values, (value) => alphabet[value % alphabet.length]).join("");
+}
+
+function activeSupporters(supporters: Supporter[]) {
+  const activeAfter = Date.now() - 2 * 60 * 1000;
+  return supporters
+    .filter((supporter) => new Date(supporter.last_seen).getTime() >= activeAfter)
+    .sort((a, b) => new Date(b.last_seen).getTime() - new Date(a.last_seen).getTime())
+    .slice(0, 12);
+}
+
+function shouldAcceptPosition(position: GeolocationPosition, lastPoint: RoutePoint | null) {
+  const accuracy = position.coords.accuracy ?? 999;
+  if (accuracy > 85) {
+    return { accept: false, reason: `Waiting for better GPS accuracy (${Math.round(accuracy)} m).` };
+  }
+
+  if (!lastPoint) return { accept: true, reason: "" };
+
+  const nextPoint = {
+    latitude: position.coords.latitude,
+    longitude: position.coords.longitude,
+  };
+  const secondsSinceLast = Math.max(
+    1,
+    (position.timestamp - new Date(lastPoint.recorded_at).getTime()) / 1000,
+  );
+  const distanceMeters = metersBetween(lastPoint, nextPoint);
+  const maxReasonableMeters = Math.max(45, secondsSinceLast * 9);
+
+  if (distanceMeters > maxReasonableMeters) {
+    return { accept: false, reason: "Skipped a GPS jump that looked off-route." };
+  }
+
+  if (distanceMeters < 4 && secondsSinceLast < 8) {
+    return { accept: false, reason: "Holding steady while GPS settles." };
+  }
+
+  return { accept: true, reason: "" };
 }

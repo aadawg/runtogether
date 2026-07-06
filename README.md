@@ -6,11 +6,13 @@ RunTogether is a free MVP web app for live supported runs. A runner starts a run
 
 - Home page with Start Run and Join Run
 - Runner page with Start / Stop, location permission, elapsed time, distance, pace, latest speed, and share link
-- Supporter page with a live route map, latest location, preset cheer buttons, and custom messages
-- Runner live feed with real-time cheers and optional browser text-to-speech
+- Supporter page with a live street map, latest location, preset cheer buttons, and custom messages
+- Runner live feed with real-time named cheers and optional browser text-to-speech
+- Supporter names and active supporter list on the runner page
+- GPS accuracy filtering to reduce noisy jumps and bad route points
 - Phone-friendly runner mode with optional screen wake lock
 - Installable web app metadata for mobile browsers
-- Supabase tables for `runs`, `route_points`, and `cheers`
+- Supabase tables for `runs`, `route_points`, `cheers`, and `supporters`
 - Vercel-ready Next.js app with no paid services required for the MVP
 
 ## Tech Stack
@@ -19,7 +21,7 @@ RunTogether is a free MVP web app for live supported runs. A runner starts a run
 - TypeScript
 - Supabase Database and Realtime
 - Browser Geolocation API
-- SVG route map, so no map API key is needed
+- OpenStreetMap tiles with no map API key
 
 ## Local Setup
 
@@ -36,6 +38,8 @@ RunTogether is a free MVP web app for live supported runs. A runner starts a run
    ```bash
    supabase/schema.sql
    ```
+
+   Run this again after pulling updates. It is written to be safe to re-run and adds newer columns/tables when needed.
 
 4. Copy the environment file:
 

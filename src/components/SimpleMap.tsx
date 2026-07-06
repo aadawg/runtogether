@@ -2,95 +2,134 @@
 
 import type { RoutePoint } from "@/lib/types";
 
+/* eslint-disable @next/next/no-img-element */
+
 type SimpleMapProps = {
   points: RoutePoint[];
 };
 
+type Pixel = {
+  x: number;
+  y: number;
+};
+
+const tileSize = 256;
+const mapWidth = 360;
+const mapHeight = 280;
+const zoom = 16;
+
 export function SimpleMap({ points }: SimpleMapProps) {
-  const bounds = getBounds(points);
-  const projectedPoints = points.map((point) => project(point, bounds));
+  const current = points[points.length - 1];
+
+  if (!current) {
+    return (
+      <div className="map map-empty-state" aria-label="Runner route map">
+        <span>Waiting for trusted GPS</span>
+      </div>
+    );
+  }
+
+  const center = latLonToPixel(current.latitude, current.longitude, zoom);
+  const tiles = getTiles(center);
+  const projectedPoints = points.map((point) => project(point, center));
   const path = projectedPoints.map((point) => `${point.x},${point.y}`).join(" ");
-  const current = projectedPoints[projectedPoints.length - 1];
+  const accuracyRadius = getAccuracyRadius(current);
 
   return (
     <div className="map" aria-label="Runner route map">
-      <svg viewBox="0 0 100 100" role="img">
-        <defs>
-          <pattern id="grid" width="10" height="10" patternUnits="userSpaceOnUse">
-            <path d="M 10 0 L 0 0 0 10" fill="none" stroke="rgba(30, 41, 59, 0.08)" strokeWidth="0.6" />
-          </pattern>
-        </defs>
-        <rect width="100" height="100" rx="5" fill="#f8fafc" />
-        <rect width="100" height="100" rx="5" fill="url(#grid)" />
-        {points.length > 1 ? (
-          <polyline points={path} fill="none" stroke="#0f766e" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-        ) : null}
-        {points.length === 1 ? <circle cx="50" cy="50" r="3" fill="#0f766e" /> : null}
-        {current ? (
-          <>
-            <circle cx={current.x} cy={current.y} r="5.5" fill="rgba(244, 114, 88, 0.22)" />
-            <circle cx={current.x} cy={current.y} r="2.8" fill="#f15d44" />
-          </>
-        ) : (
-          <text x="50" y="51" textAnchor="middle" className="map-empty">
-            Waiting for GPS
-          </text>
-        )}
-      </svg>
+      <div className="tile-stage">
+        {tiles.map((tile) => (
+          <img
+            key={`${tile.x}-${tile.y}`}
+            alt=""
+            className="map-tile"
+            src={`https://tile.openstreetmap.org/${zoom}/${wrapTileX(tile.x)}/${tile.y}.png`}
+            style={{
+              left: `${(tile.left / mapWidth) * 100}%`,
+              top: `${(tile.top / mapHeight) * 100}%`,
+              width: `${(tileSize / mapWidth) * 100}%`,
+              height: `${(tileSize / mapHeight) * 100}%`,
+            }}
+          />
+        ))}
+        <svg className="route-layer" viewBox={`0 0 ${mapWidth} ${mapHeight}`} aria-hidden="true">
+          {points.length > 1 ? (
+            <polyline
+              points={path}
+              fill="none"
+              stroke="#d7ff37"
+              strokeWidth="5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : null}
+          <circle
+            cx={mapWidth / 2}
+            cy={mapHeight / 2}
+            r={accuracyRadius}
+            fill="rgba(215, 255, 55, 0.16)"
+            stroke="rgba(215, 255, 55, 0.45)"
+            strokeWidth="1.4"
+          />
+          <circle cx={mapWidth / 2} cy={mapHeight / 2} r="8" fill="#050608" stroke="#d7ff37" strokeWidth="4" />
+        </svg>
+        <div className="map-attribution">© OpenStreetMap</div>
+      </div>
     </div>
   );
 }
 
-function getBounds(points: RoutePoint[]) {
-  if (!points.length) {
-    return {
-      minLat: 0,
-      maxLat: 1,
-      minLon: 0,
-      maxLon: 1,
-    };
+function getTiles(center: Pixel) {
+  const startX = Math.floor((center.x - mapWidth / 2) / tileSize);
+  const endX = Math.floor((center.x + mapWidth / 2) / tileSize);
+  const startY = Math.floor((center.y - mapHeight / 2) / tileSize);
+  const endY = Math.floor((center.y + mapHeight / 2) / tileSize);
+  const maxTile = 2 ** zoom - 1;
+  const tiles: Array<{ x: number; y: number; left: number; top: number }> = [];
+
+  for (let x = startX; x <= endX; x += 1) {
+    for (let y = Math.max(0, startY); y <= Math.min(maxTile, endY); y += 1) {
+      tiles.push({
+        x,
+        y,
+        left: x * tileSize - center.x + mapWidth / 2,
+        top: y * tileSize - center.y + mapHeight / 2,
+      });
+    }
   }
 
-  const lats = points.map((point) => point.latitude);
-  const lons = points.map((point) => point.longitude);
-  let minLat = Math.min(...lats);
-  let maxLat = Math.max(...lats);
-  let minLon = Math.min(...lons);
-  let maxLon = Math.max(...lons);
+  return tiles;
+}
 
-  if (maxLat === minLat) {
-    minLat -= 0.00025;
-    maxLat += 0.00025;
-  }
-
-  if (maxLon === minLon) {
-    minLon -= 0.00025;
-    maxLon += 0.00025;
-  }
-
+function project(point: Pick<RoutePoint, "latitude" | "longitude">, center: Pixel) {
+  const pixel = latLonToPixel(point.latitude, point.longitude, zoom);
   return {
-    minLat,
-    maxLat,
-    minLon,
-    maxLon,
+    x: clamp(pixel.x - center.x + mapWidth / 2, -20, mapWidth + 20),
+    y: clamp(pixel.y - center.y + mapHeight / 2, -20, mapHeight + 20),
   };
 }
 
-function project(
-  point: Pick<RoutePoint, "latitude" | "longitude">,
-  bounds: ReturnType<typeof getBounds>,
-) {
-  const padding = 8;
-  const width = 100 - padding * 2;
-  const x = padding + ((point.longitude - bounds.minLon) / (bounds.maxLon - bounds.minLon)) * width;
-  const y = padding + (1 - (point.latitude - bounds.minLat) / (bounds.maxLat - bounds.minLat)) * width;
+function latLonToPixel(latitude: number, longitude: number, mapZoom: number) {
+  const sinLatitude = Math.sin((clamp(latitude, -85.05112878, 85.05112878) * Math.PI) / 180);
+  const scale = tileSize * 2 ** mapZoom;
 
   return {
-    x: clamp(x),
-    y: clamp(y),
+    x: ((longitude + 180) / 360) * scale,
+    y: (0.5 - Math.log((1 + sinLatitude) / (1 - sinLatitude)) / (4 * Math.PI)) * scale,
   };
 }
 
-function clamp(value: number) {
-  return Math.min(95, Math.max(5, value)).toFixed(2);
+function getAccuracyRadius(point: RoutePoint) {
+  if (typeof point.accuracy_meters !== "number") return 26;
+  const metersPerPixel = (156543.03392 * Math.cos((point.latitude * Math.PI) / 180)) / 2 ** zoom;
+  return clamp(point.accuracy_meters / metersPerPixel, 12, 105);
+}
+
+function wrapTileX(x: number) {
+  const tileCount = 2 ** zoom;
+  return ((x % tileCount) + tileCount) % tileCount;
+}
+
+function clamp(value: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, value));
 }

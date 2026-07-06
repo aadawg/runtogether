@@ -16,8 +16,16 @@ create table if not exists public.route_points (
   longitude double precision not null,
   recorded_at timestamptz not null,
   speed_mps double precision,
+  accuracy_meters double precision,
+  heading_degrees double precision,
   created_at timestamptz not null default now()
 );
+
+alter table public.route_points
+  add column if not exists accuracy_meters double precision;
+
+alter table public.route_points
+  add column if not exists heading_degrees double precision;
 
 create index if not exists route_points_run_time_idx
   on public.route_points (run_id, recorded_at);
@@ -33,9 +41,21 @@ create table if not exists public.cheers (
 create index if not exists cheers_run_time_idx
   on public.cheers (run_id, created_at desc);
 
+create table if not exists public.supporters (
+  id text primary key,
+  run_id uuid not null references public.runs(id) on delete cascade,
+  display_name text not null check (char_length(display_name) between 1 and 40),
+  last_seen timestamptz not null default now(),
+  created_at timestamptz not null default now()
+);
+
+create index if not exists supporters_run_seen_idx
+  on public.supporters (run_id, last_seen desc);
+
 alter table public.runs enable row level security;
 alter table public.route_points enable row level security;
 alter table public.cheers enable row level security;
+alter table public.supporters enable row level security;
 
 drop policy if exists "Anyone can read runs" on public.runs;
 create policy "Anyone can read runs"
@@ -73,6 +93,22 @@ create policy "Anyone can add cheers"
   on public.cheers for insert
   with check (true);
 
+drop policy if exists "Anyone can read supporters" on public.supporters;
+create policy "Anyone can read supporters"
+  on public.supporters for select
+  using (true);
+
+drop policy if exists "Anyone can add supporters" on public.supporters;
+create policy "Anyone can add supporters"
+  on public.supporters for insert
+  with check (true);
+
+drop policy if exists "Anyone can update supporters" on public.supporters;
+create policy "Anyone can update supporters"
+  on public.supporters for update
+  using (true)
+  with check (true);
+
 do $$
 begin
   alter publication supabase_realtime add table public.runs;
@@ -92,6 +128,14 @@ end $$;
 do $$
 begin
   alter publication supabase_realtime add table public.cheers;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.supporters;
 exception
   when duplicate_object then null;
   when undefined_object then null;
