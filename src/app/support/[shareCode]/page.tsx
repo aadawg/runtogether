@@ -27,9 +27,10 @@ export default function SupporterPage() {
       setError("Supabase is not configured for this app yet.");
       return;
     }
+    const client = supabase;
 
     async function loadRun() {
-      const { data: runData, error: runError } = await supabase
+      const { data: runData, error: runError } = await client
         .from("runs")
         .select("*")
         .eq("share_code", shareCode)
@@ -44,7 +45,7 @@ export default function SupporterPage() {
       setRun(foundRun);
       setStatus(foundRun.status === "active" ? "Runner is live." : `Run is ${foundRun.status}.`);
 
-      const { data: pointData } = await supabase
+      const { data: pointData } = await client
         .from("route_points")
         .select("*")
         .eq("run_id", foundRun.id)
@@ -52,7 +53,7 @@ export default function SupporterPage() {
 
       setPoints((pointData ?? []) as RoutePoint[]);
 
-      const routeChannel = supabase
+      const routeChannel = client
         .channel(`support-route-${foundRun.id}`)
         .on(
           "postgres_changes",
@@ -61,7 +62,7 @@ export default function SupporterPage() {
         )
         .subscribe();
 
-      const runChannel = supabase
+      const runChannel = client
         .channel(`support-run-${foundRun.id}`)
         .on(
           "postgres_changes",
@@ -75,8 +76,8 @@ export default function SupporterPage() {
         .subscribe();
 
       return () => {
-        supabase.removeChannel(routeChannel);
-        supabase.removeChannel(runChannel);
+        client.removeChannel(routeChannel);
+        client.removeChannel(runChannel);
       };
     }
 

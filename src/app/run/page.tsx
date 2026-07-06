@@ -104,20 +104,21 @@ export default function RunnerPage() {
 
   useEffect(() => {
     if (!supabase || !run) return;
+    const client = supabase;
 
     window.localStorage.setItem(
       storageKey,
       JSON.stringify({ id: run.id, share_code: run.share_code }),
     );
 
-    supabase
+    client
       .from("route_points")
       .select("*")
       .eq("run_id", run.id)
       .order("recorded_at", { ascending: true })
       .then(({ data }) => setPoints((data ?? []) as RoutePoint[]));
 
-    supabase
+    client
       .from("cheers")
       .select("*")
       .eq("run_id", run.id)
@@ -125,7 +126,7 @@ export default function RunnerPage() {
       .limit(30)
       .then(({ data }) => setCheers((data ?? []) as Cheer[]));
 
-    const cheersChannel = supabase
+    const cheersChannel = client
       .channel(`runner-cheers-${run.id}`)
       .on(
         "postgres_changes",
@@ -142,7 +143,7 @@ export default function RunnerPage() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(cheersChannel);
+      client.removeChannel(cheersChannel);
     };
   }, [run]);
 
@@ -212,6 +213,7 @@ export default function RunnerPage() {
     }
 
     try {
+      const client = supabase;
       setStatus("Requesting location permission...");
       if (keepAwake) {
         await requestWakeLock();
@@ -224,7 +226,7 @@ export default function RunnerPage() {
       const activeRun = run ?? (await createRun());
       const startedAt = activeRun.started_at ?? new Date().toISOString();
 
-      const { data, error: updateError } = await supabase
+      const { data, error: updateError } = await client
         .from("runs")
         .update({ status: "active", started_at: startedAt, stopped_at: null })
         .eq("id", activeRun.id)
@@ -247,7 +249,7 @@ export default function RunnerPage() {
             speed_mps: position.coords.speed,
           };
 
-          const { data: inserted, error: insertError } = await supabase
+          const { data: inserted, error: insertError } = await client
             .from("route_points")
             .insert(point)
             .select()
